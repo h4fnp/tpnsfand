@@ -123,9 +123,10 @@ sudo systemctl restart tpnsfand
 | `TPNSFAND_INTERVAL` | 0.5 | poll interval in seconds (also the watchdog) |
 
 Hardware-level values are also overridable (`TPNSFAND_EC_IO`, `TPNSFAND_REG_*`,
-`TPNSFAND_CTRL_*`, `TPNSFAND_SPEED_*`) for adapting to a different model. Change
-these only if you know your EC layout differs. **No validation is performed on
-any value.**
+`TPNSFAND_CTRL_*`, `TPNSFAND_SPEED_*`) for adapting to a different model, as are
+the sysfs lookup paths (`TPNSFAND_HWMON_PATH`, `TPNSFAND_WS_PATH` — mainly used
+by the test suite). Change these only if you know your EC layout differs. **No
+validation is performed on any value.**
 
 ## Behavior / Expectations
 
@@ -230,6 +231,18 @@ This stops the service (which returns control to the EC) and removes the files.
   ```bash
   printf '\x04' | sudo dd of=/sys/kernel/debug/ec/ec0/io bs=1 seek=147 count=1 conv=notrunc status=none
   ```
+
+## Development
+
+The daemon script is sourceable, so its functions are testable in isolation.
+The test suite runs unprivileged against fixtures (a fake EC file, a fake hwmon
+tree, a mocked control loop) and never touches real hardware:
+
+```bash
+make test
+```
+
+Please run it before submitting changes to `src/tpnsfand`.
 
 ## Roadmap
 

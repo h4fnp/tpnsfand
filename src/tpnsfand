@@ -34,6 +34,8 @@ RPM_LOW=${TPNSFAND_RPM_LOW:-2000}
 RPM_HIGH=${TPNSFAND_RPM_HIGH:-4165}
 
 EC_IO=${TPNSFAND_EC_IO:-/sys/kernel/debug/ec/ec0/io}
+HWMON_PATH=${TPNSFAND_HWMON_PATH:-/sys/class/hwmon}
+WS_PATH=${TPNSFAND_WS_PATH:-/sys/module/ec_sys/parameters/write_support}
 REG_CTRL=${TPNSFAND_REG_CTRL:-147}
 REG_SPEED=${TPNSFAND_REG_SPEED:-148}
 CTRL_HOST=${TPNSFAND_CTRL_HOST:-20}
@@ -55,7 +57,7 @@ ec_write() {
 # resolve coretemp package and nvme from hwmon sysfs
 find_temp_inputs() {
   local h name lbl inp
-  for h in /sys/class/hwmon/hwmon*; do
+  for h in "$HWMON_PATH"/hwmon*; do
     name=$(cat "$h/name" 2>/dev/null) || continue
     if [ "$name" = coretemp ]; then
       for lbl in "$h"/temp*_label; do
@@ -125,72 +127,79 @@ restore() {
   echo "control returned to EC"
 }
 
-echo "tpnsfand $VERSION"
+main() {
+  echo "tpnsfand $VERSION"
 
-[ -e "$EC_IO" ] || { echo "EC io $EC_IO missing (ec_sys not active?)" >&2; exit 1; }
+  [ -e "$EC_IO" ] || { echo "EC io $EC_IO missing (ec_sys not active?)" >&2; exit 1; }
 
-if [ -r /sys/module/ec_sys/parameters/write_support ]; then
-  ws=$(cat /sys/module/ec_sys/parameters/write_support)
-  if [ "$ws" != Y ] && [ "$ws" != 1 ]; then
-    echo "ec_sys.write_support=$ws -- EC writes blocked" >&2
+  if [ -r "$WS_PATH" ]; then
+    ws=$(cat "$WS_PATH")
+    if [ "$ws" != Y ] && [ "$ws" != 1 ]; then
+      echo "ec_sys.write_support=$ws -- EC writes blocked" >&2
+      exit 1
+    fi
+  else
+    echo "write_support not verifiable, continuing" >&2
+  fi
+
+  find_temp_inputs
+  if [ "${#TEMP_PATHS[@]}" -eq 0 ]; then
+    echo "no temperature source found" >&2
     exit 1
   fi
-else
-  echo "write_support not verifiable, continuing" >&2
-fi
+  echo "sensors: ${TEMP_PATHS[*]}"
 
-find_temp_inputs
-if [ "${#TEMP_PATHS[@]}" -eq 0 ]; then
-  echo "no temperature source found" >&2
-  exit 1
-fi
-echo "sensors: ${TEMP_PATHS[*]}"
+  trap restore EXIT
+  trap 'exit 0' INT TERM
 
-trap restore EXIT
-trap 'exit 0' INT TERM
+  mode=OFF
+  last_speed=""
+  while true; do
+    t=$(read_regtemp)
 
-mode=OFF
-last_speed=""
-while true; do
-  t=$(read_regtemp)
-
-  # fail-safe: no temperature -> EC
-  if [ -z "$t" ]; then
-    if [ "$(ec_read "$REG_CTRL")" != "$CTRL_EC" ]; then
-      ec_write "$REG_CTRL" "$CTRL_EC"
-      echo "sensor unreadable -> EC auto"
-    fi
-    mode=EC
-    last_speed=""
-    sleep "$INTERVAL"
-    continue
-  fi
-
-  new=$(next_mode "$mode" "$t")
-  if [ "$new" != "$mode" ]; then
-    echo "mode $mode -> $new at ${t}C"
-    mode=$new
-    [ "$mode" = EC ] && last_speed=""
-  fi
-
-  if [ "$mode" = EC ]; then
-    [ "$(ec_read "$REG_CTRL")" != "$CTRL_EC" ] && ec_write "$REG_CTRL" "$CTRL_EC"
-  else
-    # ensure host control (self-heals suspend/resume)
-    if [ "$(ec_read "$REG_CTRL")" != "$CTRL_HOST" ]; then
-      ec_write "$REG_CTRL" "$CTRL_HOST"
+    # fail-safe: no temperature -> EC
+    if [ -z "$t" ]; then
+      if [ "$(ec_read "$REG_CTRL")" != "$CTRL_EC" ]; then
+        ec_write "$REG_CTRL" "$CTRL_EC"
+        echo "sensor unreadable -> EC auto"
+      fi
+      mode=EC
       last_speed=""
+      sleep "$INTERVAL"
+      continue
     fi
-    if [ "$mode" = OFF ]; then
-      speed=$SPEED_OFF
-    else
-      speed=$(ramp_reg "$t")
-    fi
-    if [ "$speed" != "$last_speed" ]; then
-      ec_write "$REG_SPEED" "$speed"
-      last_speed=$speed
-    fi
-  fi
 
-  sleep "$INTERVAL"
-done
+    new=$(next_mode "$mode" "$t")
+    if [ "$new" != "$mode" ]; then
+      echo "mode $mode -> $new at ${t}C"
+      mode=$new
+      [ "$mode" = EC ] && last_speed=""
+    fi
+
+    if [ "$mode" = EC ]; then
+      [ "$(ec_read "$REG_CTRL")" != "$CTRL_EC" ] && ec_write "$REG_CTRL" "$CTRL_EC"
+    else
+      # ensure host control (self-heals suspend/resume)
+      if [ "$(ec_read "$REG_CTRL")" != "$CTRL_HOST" ]; then
+        ec_write "$REG_CTRL" "$CTRL_HOST"
+        last_speed=""
+      fi
+      if [ "$mode" = OFF ]; then
+        speed=$SPEED_OFF
+      else
+        speed=$(ramp_reg "$t")
+      fi
+      if [ "$speed" != "$last_speed" ]; then
+        ec_write "$REG_SPEED" "$speed"
+        last_speed=$speed
+      fi
+    fi
+
+    sleep "$INTERVAL"
+  done
+}
+
+# run only when executed directly, not when sourced (for tests)
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

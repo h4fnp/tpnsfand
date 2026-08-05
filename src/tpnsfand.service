@@ -51,6 +51,8 @@ KeyringMode=private
 #Environment=TPNSFAND_RPM_LOW=
 #Environment=TPNSFAND_RPM_HIGH=
 #Environment=TPNSFAND_EC_IO=
+#Environment=TPNSFAND_HWMON_PATH=
+#Environment=TPNSFAND_WS_PATH=
 #Environment=TPNSFAND_REG_CTRL=
 #Environment=TPNSFAND_REG_SPEED=
 #Environment=TPNSFAND_CTRL_HOST=

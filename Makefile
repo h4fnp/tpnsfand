@@ -3,7 +3,10 @@
 SBIN = /usr/local/sbin
 UNIT = /etc/systemd/system
 
-.PHONY: install uninstall check-root
+.PHONY: install uninstall check-root test
+
+test:
+	bash tests/run.sh
 
 check-root:
 	@[ "$$(id -u)" = 0 ] || { echo "run as root: sudo make $(MAKECMDGOALS)"; exit 1; }
