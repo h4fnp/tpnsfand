@@ -57,6 +57,14 @@ assert_eq "ec neighbor byte untouched" 0 "$(ec_read 146)"
 ec_write 147 4
 assert_eq "ec overwrite"             4   "$(ec_read 147)"
 
+# --- die ---
+out=$( (die "boom") 2>&1 )
+rc=$?
+assert_eq "die exit code"          1    "$rc"
+assert_eq "die message on stderr"  boom "$out"
+out=$( (die "boom") 2>/dev/null )
+assert_eq "die writes nothing to stdout" "" "$out"
+
 # --- find_temp_inputs against a fake hwmon tree ---
 mkdir -p "$TPNSFAND_HWMON_PATH"/hwmon{0,1,2}
 echo coretemp >"$TPNSFAND_HWMON_PATH/hwmon0/name"

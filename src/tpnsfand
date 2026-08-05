@@ -46,6 +46,11 @@ SPEED_OFF=${TPNSFAND_SPEED_OFF:-250}
 
 TEMP_PATHS=()
 
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
 ec_read() {
   dd if="$EC_IO" bs=1 skip="$1" count=1 status=none 2>/dev/null | od -An -tu1 | tr -d ' '
 }
@@ -103,23 +108,12 @@ ramp_reg() {
 # mode transition with hysteresis
 next_mode() {
   local mode=$1 t=$2
-  if [ "$mode" = EC ]; then
-    if [ "$t" -lt "$TEMP_CTRL_HOST" ]; then
-      if [ "$t" -lt "$TEMP_FAN_OFF" ]; then echo OFF; else echo RAMP; fi
-    else
-      echo EC
-    fi
-    return
+  if   [ "$t" -lt "$TEMP_FAN_OFF" ]; then echo OFF
+  elif [ "$t" -ge "$TEMP_CTRL_EC" ]; then echo EC
+  elif [ "$t" -ge "$TEMP_FAN_ON" ]   && [ "$mode" = OFF ]; then echo RAMP
+  elif [ "$t" -lt "$TEMP_CTRL_HOST" ] && [ "$mode" = EC ]; then echo RAMP
+  else echo "$mode"
   fi
-  if [ "$t" -ge "$TEMP_CTRL_EC" ]; then
-    echo EC
-    return
-  fi
-  if [ "$mode" = OFF ]; then
-    if [ "$t" -ge "$TEMP_FAN_ON" ]; then echo RAMP; else echo OFF; fi
-    return
-  fi
-  if [ "$t" -lt "$TEMP_FAN_OFF" ]; then echo OFF; else echo RAMP; fi
 }
 
 restore() {
@@ -130,23 +124,17 @@ restore() {
 main() {
   echo "tpnsfand $VERSION"
 
-  [ -e "$EC_IO" ] || { echo "EC io $EC_IO missing (ec_sys not active?)" >&2; exit 1; }
+  [ -e "$EC_IO" ] || die "EC io $EC_IO missing (ec_sys not active?)"
 
   if [ -r "$WS_PATH" ]; then
     ws=$(cat "$WS_PATH")
-    if [ "$ws" != Y ] && [ "$ws" != 1 ]; then
-      echo "ec_sys.write_support=$ws -- EC writes blocked" >&2
-      exit 1
-    fi
+    [ "$ws" = Y ] || [ "$ws" = 1 ] || die "ec_sys.write_support=$ws -- EC writes blocked"
   else
     echo "write_support not verifiable, continuing" >&2
   fi
 
   find_temp_inputs
-  if [ "${#TEMP_PATHS[@]}" -eq 0 ]; then
-    echo "no temperature source found" >&2
-    exit 1
-  fi
+  [ "${#TEMP_PATHS[@]}" -gt 0 ] || die "no temperature source found"
   echo "sensors: ${TEMP_PATHS[*]}"
 
   trap restore EXIT
@@ -155,40 +143,28 @@ main() {
   mode=OFF
   last_speed=""
   while true; do
+    reg_ctrl=$(ec_read "$REG_CTRL")
     t=$(read_regtemp)
 
-    # fail-safe: no temperature -> EC
     if [ -z "$t" ]; then
-      if [ "$(ec_read "$REG_CTRL")" != "$CTRL_EC" ]; then
-        ec_write "$REG_CTRL" "$CTRL_EC"
-        echo "sensor unreadable -> EC auto"
-      fi
+      # fail-safe: no temperature -> EC
+      [ "$reg_ctrl" != "$CTRL_EC" ] && echo "sensor unreadable -> EC auto"
       mode=EC
-      last_speed=""
-      sleep "$INTERVAL"
-      continue
-    fi
-
-    new=$(next_mode "$mode" "$t")
-    if [ "$new" != "$mode" ]; then
-      echo "mode $mode -> $new at ${t}C"
-      mode=$new
-      [ "$mode" = EC ] && last_speed=""
-    fi
-
-    if [ "$mode" = EC ]; then
-      [ "$(ec_read "$REG_CTRL")" != "$CTRL_EC" ] && ec_write "$REG_CTRL" "$CTRL_EC"
     else
-      # ensure host control (self-heals suspend/resume)
-      if [ "$(ec_read "$REG_CTRL")" != "$CTRL_HOST" ]; then
-        ec_write "$REG_CTRL" "$CTRL_HOST"
-        last_speed=""
-      fi
-      if [ "$mode" = OFF ]; then
-        speed=$SPEED_OFF
-      else
-        speed=$(ramp_reg "$t")
-      fi
+      old_mode=$mode
+      mode=$(next_mode "$mode" "$t")
+      [ "$old_mode" != "$mode" ] && echo "mode $old_mode -> $mode at ${t}C"
+    fi
+
+    # last_speed is only valid under observed, uninterrupted host control
+    [ "$mode" != EC ] && [ "$reg_ctrl" = "$CTRL_HOST" ] || last_speed=""
+
+    # sync control owner (self-heals suspend/resume)
+    [ "$mode" = EC ] && ctrl=$CTRL_EC || ctrl=$CTRL_HOST
+    [ "$reg_ctrl" != "$ctrl" ] && ec_write "$REG_CTRL" "$ctrl"
+
+    if [ "$mode" != EC ]; then
+      [ "$mode" = OFF ] && speed=$SPEED_OFF || speed=$(ramp_reg "$t")
       if [ "$speed" != "$last_speed" ]; then
         ec_write "$REG_SPEED" "$speed"
         last_speed=$speed
