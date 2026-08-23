@@ -9,9 +9,13 @@ no way to slow it down.
 `tpnsfand` talks to the EC registers directly: it keeps the fan quiet (or off)
 while the machine is cool and hands control back to the EC once things get warm.
 
-Version: 0.1 · License: GPL-2.0-only
+Version: 0.2 · License: GPL-2.0-only · [Changelog](CHANGELOG.md)
+
+[⚠️ Safety / Disclaimer](#-safety--disclaimer) · [💡 What & Why](#-what--why) · [💻 Compatibility](#-compatibility) · [🔄 How it works](#-how-it-works) · [📋 Requirements](#-requirements) · [📦 Installation](#-installation) · [🔧 Configuration](#-configuration) · [💨 Behavior / Expectations](#-behavior--expectations) · [🩺 Troubleshooting](#-troubleshooting) · [🧹 Uninstall](#-uninstall) · [📝 Contribute a report](#-contribute-a-report) · [🧪 Development](#-development) · [🧭 Roadmap](#-roadmap) · [📚 Background & References](#-background--references) · [§ License](#-license)
 
 ---
+
+<a id="safety--disclaimer"></a>
 
 ## ⚠️ Safety / Disclaimer
 
@@ -33,7 +37,9 @@ own risk.
 
 ---
 
-## What & Why
+<a id="what--why"></a>
+
+## 💡 What & Why
 
 The affected ThinkPads use an EC firmware that places the fan status/control and
 tacho bytes at non-standard addresses. The kernel recognizes these models and
@@ -44,103 +50,9 @@ regardless of how cool the machine is.
 
 `tpnsfand` fills that gap from userspace.
 
-## How it works
+<a id="compatibility"></a>
 
-It reads three EC bytes and writes two of them:
-
-| Register | Role |
-| --- | --- |
-| `0x93` | control byte — `0x04` = EC controls, `0x14` = host (us) controls |
-| `0x94` | fan speed command (inverse scale, roughly `RPM ≈ 491520 / value`) |
-| `0x95` | tacho, read-only (`RPM ≈ 491520 / value`, saturates near 1927 RPM) |
-
-The daemon regulates on `max(CPU package, NVMe)` temperature and runs a small
-state machine with hysteresis:
-
-- **OFF** — below `TEMP_FAN_OFF`: host control, fan commanded off.
-- **RAMP** — between the thresholds: host control, fan speed ramped linearly
-  from `RPM_LOW` (at `TEMP_FAN_ON`) up to `RPM_HIGH` (at `TEMP_CTRL_EC`).
-- **EC** — at/above `TEMP_CTRL_EC`: control handed back to the EC, which runs
-  its own (safe) auto curve. Control is taken back below `TEMP_CTRL_HOST`.
-
-Host control is re-asserted every loop (self-heals across suspend/resume), and
-on exit the daemon returns control to the EC.
-
-## Requirements
-
-- A ThinkPad with the non-standard EC fan layout (see **Compatibility**).
-- `ec_sys` with write support enabled: kernel command line `ec_sys.write_support=1`.
-  `ec_sys` may need loading (`sudo modprobe ec_sys`) if it is not built in.
-- **Secure Boot disabled.** Secure Boot triggers kernel lockdown (integrity),
-  which blocks EC writes even with `write_support=1`.
-- `coretemp` (CPU package temperature) and, optionally, `nvme` hwmon sensors.
-
-Enabling `ec_sys.write_support=1` is distro-specific. Add it to your kernel
-command line via your bootloader's mechanism (e.g. `/etc/default/grub` +
-`update-grub`, or `/etc/kernel/cmdline` + the appropriate regeneration step) and
-reboot. Verify:
-
-```bash
-cat /sys/module/ec_sys/parameters/write_support   # expect Y
-```
-
-## Installation
-
-```bash
-git clone https://github.com/h4fnp/tpnsfand
-cd tpnsfand
-# make sure the prerequisites above are met first
-sudo make install
-```
-
-`make install` copies the daemon to `/usr/local/sbin`, installs the service,
-enables it, and starts it immediately **if** `write_support` is already active
-(otherwise it is enabled for the next boot). Verify:
-
-```bash
-journalctl -u tpnsfand -f
-```
-
-## Configuration
-
-All values are read from environment variables with built-in defaults. Override
-them by uncommenting the matching `Environment=` lines in the service unit
-(`/etc/systemd/system/tpnsfand.service`), then:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart tpnsfand
-```
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `TPNSFAND_TEMP_FAN_ON` | 65 | °C at/above which the fan turns on |
-| `TPNSFAND_TEMP_FAN_OFF` | 55 | °C below which the fan turns off |
-| `TPNSFAND_TEMP_CTRL_EC` | 75 | °C at/above which control is handed to the EC |
-| `TPNSFAND_TEMP_CTRL_HOST` | 70 | °C below which control is taken back from the EC |
-| `TPNSFAND_RPM_LOW` | 2000 | target RPM at `TEMP_FAN_ON` (ramp start) |
-| `TPNSFAND_RPM_HIGH` | 4165 | target RPM at `TEMP_CTRL_EC` (ramp end) |
-| `TPNSFAND_INTERVAL` | 0.5 | poll interval in seconds (also the watchdog) |
-
-Hardware-level values are also overridable (`TPNSFAND_EC_IO`, `TPNSFAND_REG_*`,
-`TPNSFAND_CTRL_*`, `TPNSFAND_SPEED_*`) for adapting to a different model, as are
-the sysfs lookup paths (`TPNSFAND_HWMON_PATH`, `TPNSFAND_WS_PATH` — mainly used
-by the test suite). Change these only if you know your EC layout differs. **No
-validation is performed on any value.**
-
-## Behavior / Expectations
-
-- Below `TEMP_FAN_ON` the fan is off; between the thresholds it ramps; above
-  `TEMP_CTRL_EC` the EC takes over and runs its own curve. Under sustained heavy
-  load the fan *will* spin — no setting keeps a hot CPU silent.
-- **At high ambient temperatures** the fanless idle plateau can rise above
-  `TEMP_FAN_ON`, producing a periodic on/off cycle over several minutes. This is
-  physics, not a bug; it is still far quieter than the EC's constant idle fan.
-  Raising `TEMP_FAN_ON` (if your machine stays cool enough) or reducing heat
-  (e.g. capping turbo) mitigates it.
-- Stopping the service or uninstalling returns fan control to the EC.
-
-## Compatibility
+## 💻 Compatibility
 
 Models below are the ones the kernel flags as non-standard (`TPACPI_FAN_NS`).
 `dmidecode -s bios-version` prints the full BIOS version string (e.g.
@@ -181,7 +93,159 @@ Legend:
   community report submitted.
 - ❌ **incompatible** — confirmed not working.
 
-### Contribute a report
+Your model shows ❔? Please [contribute a report](#-contribute-a-report).
+
+<a id="how-it-works"></a>
+
+## 🔄 How it works
+
+It uses three EC bytes, writing two of them:
+
+| Register | Role |
+| --- | --- |
+| `0x93` | control byte — `0x04` = EC controls, `0x14` = host (us) controls |
+| `0x94` | fan speed command (inverse scale, roughly `RPM ≈ 491520 / value`) |
+| `0x95` | tacho, read-only (`RPM ≈ 491520 / value`, saturates near 1927 RPM) |
+
+Who currently owns the fan is visible without root via the kernel driver:
+`cat /proc/acpi/ibm/fan` reports `level: auto` while the EC controls the fan
+and `level: unknown` while `tpnsfand` does (the driver does not recognize the
+host-control value). A `speed:` of 1927 is the tacho's saturation floor and
+means the fan is not running.
+
+The daemon regulates on `max(CPU package, NVMe)` temperature and runs a small
+state machine with hysteresis:
+
+- **OFF** — below `TEMP_FAN_OFF`: host control, fan commanded off.
+- **RAMP** — between the thresholds: host control, fan speed ramped linearly
+  from `RPM_LOW` (at `TEMP_FAN_ON`) up to `RPM_HIGH` (at `TEMP_CTRL_EC`).
+- **EC** — at/above `TEMP_CTRL_EC`: control handed back to the EC, which runs
+  its own (safe) auto curve. Control is taken back below `TEMP_CTRL_HOST`.
+
+The control byte is checked every loop and re-asserted only when it changed
+under us (self-heals across suspend/resume), and on exit the daemon returns
+control to the EC.
+
+Detailed register semantics, measured access costs, and EC quirks are
+collected in [EC.md](EC.md).
+
+<a id="requirements"></a>
+
+## 📋 Requirements
+
+- A ThinkPad with the non-standard EC fan layout (see [**Compatibility**](#-compatibility) above).
+- `ec_sys` with write support enabled: kernel command line `ec_sys.write_support=1`.
+  `ec_sys` may need loading (`sudo modprobe ec_sys`) if it is not built in.
+- **Secure Boot disabled.** Secure Boot triggers kernel lockdown (integrity),
+  which blocks EC writes even with `write_support=1`.
+- `coretemp` (CPU package temperature) and, optionally, `nvme` hwmon sensors.
+
+Enabling `ec_sys.write_support=1` is distro-specific. Add it to your kernel
+command line via your bootloader's mechanism (e.g. `/etc/default/grub` +
+`update-grub`, or `/etc/kernel/cmdline` + the appropriate regeneration step) and
+reboot. Verify:
+
+```bash
+cat /sys/module/ec_sys/parameters/write_support   # expect Y
+```
+
+<a id="installation"></a>
+
+## 📦 Installation
+
+```bash
+git clone https://github.com/h4fnp/tpnsfand
+cd tpnsfand
+# make sure the prerequisites above are met first
+sudo make install
+```
+
+`make install` copies the daemon to `/usr/local/sbin`, installs the service,
+enables it, and starts it immediately **if** `write_support` is already active
+(otherwise it is enabled for the next boot). Verify:
+
+```bash
+journalctl -u tpnsfand -f
+```
+
+<a id="configuration"></a>
+
+## 🔧 Configuration
+
+All values are read from environment variables with built-in defaults. Override
+them by uncommenting the matching `Environment=` lines in the service unit
+(`/etc/systemd/system/tpnsfand.service`), then:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart tpnsfand
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TPNSFAND_TEMP_FAN_ON` | 65 | °C at/above which the fan turns on |
+| `TPNSFAND_TEMP_FAN_OFF` | 55 | °C below which the fan turns off |
+| `TPNSFAND_TEMP_CTRL_EC` | 75 | °C at/above which control is handed to the EC |
+| `TPNSFAND_TEMP_CTRL_HOST` | 70 | °C below which control is taken back from the EC |
+| `TPNSFAND_RPM_LOW` | 2000 | target RPM at `TEMP_FAN_ON` (ramp start) |
+| `TPNSFAND_RPM_HIGH` | 4165 | target RPM at `TEMP_CTRL_EC` (ramp end) |
+| `TPNSFAND_INTERVAL` | 0.5 | poll interval in seconds (also the watchdog) |
+
+Hardware-level values are also overridable (`TPNSFAND_EC_IO`, `TPNSFAND_REG_*`,
+`TPNSFAND_CTRL_*`, `TPNSFAND_SPEED_*`) for adapting to a different model, as are
+the sysfs lookup paths (`TPNSFAND_HWMON_PATH`, `TPNSFAND_WS_PATH` — mainly used
+by the test suite). Change these only if you know your EC layout differs. **No
+validation is performed on any value.**
+
+<a id="behavior--expectations"></a>
+
+## 💨 Behavior / Expectations
+
+- Below `TEMP_FAN_ON` the fan is off; between the thresholds it ramps; above
+  `TEMP_CTRL_EC` the EC takes over and runs its own curve. Under sustained heavy
+  load the fan *will* spin — no setting keeps a hot CPU silent.
+- On start the daemon assumes the EC owns the fan (it does) and only takes
+  over once the temperature crosses a threshold. Starting between
+  `TEMP_FAN_OFF` and `TEMP_FAN_ON` therefore runs the fan at the ramp floor
+  until the machine cools below `TEMP_FAN_OFF`; starting between
+  `TEMP_CTRL_HOST` and `TEMP_CTRL_EC` leaves the EC in control until the
+  temperature drops below `TEMP_CTRL_HOST`.
+- **At high ambient temperatures** the fanless idle plateau can rise above
+  `TEMP_FAN_ON`, producing a periodic on/off cycle over several minutes. This is
+  physics, not a bug; it is still far quieter than the EC's constant idle fan.
+  Raising `TEMP_FAN_ON` (if your machine stays cool enough) or reducing heat
+  (e.g. capping turbo) mitigates it.
+- Stopping the service or uninstalling returns fan control to the EC.
+
+<a id="troubleshooting"></a>
+
+## 🩺 Troubleshooting
+
+- **`ec_sys.write_support` not `Y`** — the kernel command line did not take
+  effect, or Secure Boot/lockdown is active. Recheck both and reboot.
+- **Service crash-loops** — almost always the above: the daemon exits when it
+  cannot write the EC. Fix the prerequisites first.
+- **Fan stuck off/on after a hard kill** — `tpnsfand` returns control to the EC
+  on normal stop, but not if it is `SIGKILL`ed. Restart the service, or set the
+  control byte back to EC mode manually:
+
+  ```bash
+  printf '\x04' | sudo dd of=/sys/kernel/debug/ec/ec0/io bs=1 seek=147 count=1 conv=notrunc status=none
+  ```
+
+<a id="uninstall"></a>
+
+## 🧹 Uninstall
+
+```bash
+sudo make uninstall
+```
+
+This stops the service (which returns control to the EC) and removes the files.
+
+<a id="contribute-a-report"></a>
+
+## 📝 Contribute a report
 
 Help confirm your model. The report tool is **read-only** (it never writes EC
 registers); it records identifying info plus how your EC drives the fan through
@@ -210,29 +274,9 @@ Then submit the generated file one of two ways:
 - open a pull request adding it under `reports/`, or
 - post it in the [compatibility reports discussion](https://github.com/h4fnp/tpnsfand/discussions/1).
 
-## Uninstall
+<a id="development"></a>
 
-```bash
-sudo make uninstall
-```
-
-This stops the service (which returns control to the EC) and removes the files.
-
-## Troubleshooting
-
-- **`ec_sys.write_support` not `Y`** — the kernel command line did not take
-  effect, or Secure Boot/lockdown is active. Recheck both and reboot.
-- **Service crash-loops** — almost always the above: the daemon exits when it
-  cannot write the EC. Fix the prerequisites first.
-- **Fan stuck off/on after a hard kill** — `tpnsfand` returns control to the EC
-  on normal stop, but not if it is `SIGKILL`ed. Restart the service, or set the
-  control byte back to EC mode manually:
-
-  ```bash
-  printf '\x04' | sudo dd of=/sys/kernel/debug/ec/ec0/io bs=1 seek=147 count=1 conv=notrunc status=none
-  ```
-
-## Development
+## 🧪 Development
 
 The daemon script is sourceable, so its functions are testable in isolation.
 The test suite runs unprivileged against fixtures (a fake EC file, a fake hwmon
@@ -244,7 +288,9 @@ make test
 
 Please run it before submitting changes to `src/tpnsfand`.
 
-## Roadmap
+<a id="roadmap"></a>
+
+## 🧭 Roadmap
 
 The current approach requires `ec_sys.write_support=1` **and Secure Boot
 disabled**, because kernel lockdown blocks EC writes through the `ec_sys`
@@ -261,11 +307,9 @@ machine can run with Secure Boot enabled again:
   keeps Secure Boot enabled without waiting for upstream, at the cost of a
   one-time MOK enrollment.
 
-## License
+<a id="background--references"></a>
 
-GPL-2.0-only. See [LICENSE](LICENSE). Distributed without warranty.
-
-## Background & References
+## 📚 Background & References
 
 The problem in the wild (user reports of the constant/uncontrollable fan):
 
@@ -290,3 +334,9 @@ Upstream / kernel (the authoritative source for the NS layout):
 - LKML — adding more ThinkPads with non-standard register addresses (Feb 2024):
   <https://lkml.org/lkml/2024/2/29/2>
 - The `ibm-acpi-devel` mailing list, where the NS read support was developed.
+
+<a id="license"></a>
+
+## § License
+
+GPL-2.0-only. See [LICENSE](LICENSE). Distributed without warranty.

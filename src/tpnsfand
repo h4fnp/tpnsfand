@@ -19,15 +19,14 @@
 
 set -u
 
-VERSION=0.1
+VERSION=0.2
 
 INTERVAL=${TPNSFAND_INTERVAL:-0.5}
 
 # fan on/off (hysteresis)
 TEMP_FAN_ON=${TPNSFAND_TEMP_FAN_ON:-65}
 TEMP_FAN_OFF=${TPNSFAND_TEMP_FAN_OFF:-55}
-# control host<->EC (hysteresis)
-TEMP_CTRL_EC=${TPNSFAND_TEMP_CTRL_EC:-75}
+TEMP_CTRL_EC=${TPNSFAND_TEMP_CTRL_EC:-75} # control host<->EC (hysteresis)
 TEMP_CTRL_HOST=${TPNSFAND_TEMP_CTRL_HOST:-70}
 
 RPM_LOW=${TPNSFAND_RPM_LOW:-2000}
@@ -45,79 +44,80 @@ SPEED_MAX=${TPNSFAND_SPEED_MAX:-248}
 SPEED_OFF=${TPNSFAND_SPEED_OFF:-250}
 
 TEMP_PATHS=()
+SLEEPFD=
+REG=() # observed EC register values by offset; observations only, write_reg never touches it
 
-die() {
+die() {  # <message>
   echo "$*" >&2
   exit 1
 }
 
-ec_read() {
-  dd if="$EC_IO" bs=1 skip="$1" count=1 status=none 2>/dev/null | od -An -tu1 | tr -d ' '
+# one-byte EC read (~2 ms); never use stdio tools on EC_IO -- they cannot
+# seek and transact every byte up to the offset (~1.5 ms each)
+update_reg() {  # <offset>
+  REG[$1]=$(dd if="$EC_IO" bs=1 skip="$1" count=1 status=none 2>/dev/null | od -An -tu1 | tr -d ' ')
 }
 
-ec_write() {
+write_reg() {  # <offset> <value>
   printf "\\x$(printf '%02x' "$2")" | dd of="$EC_IO" bs=1 seek="$1" count=1 conv=notrunc status=none 2>/dev/null
 }
 
 # resolve coretemp package and nvme from hwmon sysfs
 find_temp_inputs() {
-  local h name lbl inp
+  local h name lbl val
   for h in "$HWMON_PATH"/hwmon*; do
-    name=$(cat "$h/name" 2>/dev/null) || continue
+    read -r name 2>/dev/null <"$h/name" || continue
     if [ "$name" = coretemp ]; then
       for lbl in "$h"/temp*_label; do
         [ -e "$lbl" ] || continue
-        if [ "$(cat "$lbl")" = "Package id 0" ]; then
+        read -r val 2>/dev/null <"$lbl" || continue
+        if [ "$val" = "Package id 0" ]; then
           TEMP_PATHS+=("${lbl/_label/_input}")
         fi
       done
     elif [ "$name" = nvme ]; then
-      inp="$h/temp1_input"
-      [ -e "$inp" ] && TEMP_PATHS+=("$inp")
+      [ -e "$h/temp1_input" ] && TEMP_PATHS+=("$h/temp1_input")
     fi
   done
 }
 
-# control value = max(package, nvme) in degrees C; empty on read error
-read_regtemp() {
-  local p v max=""
+# TEMP = max(package, nvme) in degrees C; empty on read error
+update_temp() {
+  local p v
+  TEMP=""
   for p in "${TEMP_PATHS[@]}"; do
-    v=$(cat "$p" 2>/dev/null) || continue
+    read -r v 2>/dev/null <"$p" || continue
     [[ $v =~ ^[0-9]+$ ]] || continue
     v=$((v / 1000))
-    if [ -z "$max" ] || [ "$v" -gt "$max" ]; then
-      max=$v
+    if [ -z "$TEMP" ] || [ "$v" -gt "$TEMP" ]; then
+      TEMP=$v
     fi
   done
-  echo "$max"
 }
 
-# temperature -> 0x94 via RPM ramp
-ramp_reg() {
-  local t=$1 rpm reg
+# temperature -> 0x94 target (SPEED) via RPM ramp
+update_speed() {  # <t>
+  local t=$1 rpm
   [ "$t" -lt "$TEMP_FAN_ON" ] && t=$TEMP_FAN_ON
   [ "$t" -gt "$TEMP_CTRL_EC" ] && t=$TEMP_CTRL_EC
   rpm=$(( RPM_LOW + (t - TEMP_FAN_ON) * (RPM_HIGH - RPM_LOW) / (TEMP_CTRL_EC - TEMP_FAN_ON) ))
-  reg=$(( (491520 + rpm / 2) / rpm ))
+  SPEED=$(( (491520 + rpm / 2) / rpm ))
   # clamp into controllable band (low value = fast, high = slow)
-  [ "$reg" -lt "$SPEED_MIN" ] && reg=$SPEED_MIN
-  [ "$reg" -gt "$SPEED_MAX" ] && reg=$SPEED_MAX
-  echo "$reg"
+  [ "$SPEED" -lt "$SPEED_MIN" ] && SPEED=$SPEED_MIN
+  [ "$SPEED" -gt "$SPEED_MAX" ] && SPEED=$SPEED_MAX
 }
 
-# mode transition with hysteresis
-next_mode() {
-  local mode=$1 t=$2
-  if   [ "$t" -lt "$TEMP_FAN_OFF" ]; then echo OFF
-  elif [ "$t" -ge "$TEMP_CTRL_EC" ]; then echo EC
-  elif [ "$t" -ge "$TEMP_FAN_ON" ]   && [ "$mode" = OFF ]; then echo RAMP
-  elif [ "$t" -lt "$TEMP_CTRL_HOST" ] && [ "$mode" = EC ]; then echo RAMP
-  else echo "$mode"
+# MODE transition with hysteresis
+update_mode() {  # <t>
+  if   [ "$1" -lt "$TEMP_FAN_OFF" ]; then MODE=OFF
+  elif [ "$1" -ge "$TEMP_CTRL_EC" ]; then MODE=EC
+  elif [ "$1" -ge "$TEMP_FAN_ON" ]   && [ "$MODE" = OFF ]; then MODE=RAMP
+  elif [ "$1" -lt "$TEMP_CTRL_HOST" ] && [ "$MODE" = EC ]; then MODE=RAMP
   fi
 }
 
 restore() {
-  ec_write "$REG_CTRL" "$CTRL_EC"
+  write_reg "$REG_CTRL" "$CTRL_EC"
   echo "control returned to EC"
 }
 
@@ -127,7 +127,7 @@ main() {
   [ -e "$EC_IO" ] || die "EC io $EC_IO missing (ec_sys not active?)"
 
   if [ -r "$WS_PATH" ]; then
-    ws=$(cat "$WS_PATH")
+    read -r ws <"$WS_PATH" || :
     [ "$ws" = Y ] || [ "$ws" = 1 ] || die "ec_sys.write_support=$ws -- EC writes blocked"
   else
     echo "write_support not verifiable, continuing" >&2
@@ -137,41 +137,49 @@ main() {
   [ "${#TEMP_PATHS[@]}" -gt 0 ] || die "no temperature source found"
   echo "sensors: ${TEMP_PATHS[*]}"
 
+  # never-ready pipe for the in-process sleep; a bad fd would busy-loop, so die
+  exec {SLEEPFD}<> <(:) 2>/dev/null || die "cannot open sleep fd (no process substitution?)"
+
   trap restore EXIT
   trap 'exit 0' INT TERM
 
-  mode=OFF
+  MODE=EC   # the EC owns the fan at boot
   last_speed=""
+  sensor_ok=1
   while true; do
-    reg_ctrl=$(ec_read "$REG_CTRL")
-    t=$(read_regtemp)
+    update_reg "$REG_CTRL"
+    update_temp
 
-    if [ -z "$t" ]; then
-      # fail-safe: no temperature -> EC
-      [ "$reg_ctrl" != "$CTRL_EC" ] && echo "sensor unreadable -> EC auto"
-      mode=EC
+    last_mode=$MODE
+    if [ -z "$TEMP" ]; then
+      # fail-safe: no temperature -> EC; log once per outage
+      [ "$sensor_ok" = 1 ] && echo "temp sensor unreadable"
+      sensor_ok=0
+      MODE=EC
     else
-      old_mode=$mode
-      mode=$(next_mode "$mode" "$t")
-      [ "$old_mode" != "$mode" ] && echo "mode $old_mode -> $mode at ${t}C"
+      [ "$sensor_ok" = 0 ] && echo "temp sensor recovered at ${TEMP}C"
+      sensor_ok=1
+      update_mode "$TEMP"
     fi
+    [ "$last_mode" != "$MODE" ] && echo "mode $last_mode -> $MODE at ${TEMP:-?}C"
 
     # last_speed is only valid under observed, uninterrupted host control
-    [ "$mode" != EC ] && [ "$reg_ctrl" = "$CTRL_HOST" ] || last_speed=""
+    [ "$MODE" != EC ] && [ "${REG[REG_CTRL]}" = "$CTRL_HOST" ] || last_speed=""
 
     # sync control owner (self-heals suspend/resume)
-    [ "$mode" = EC ] && ctrl=$CTRL_EC || ctrl=$CTRL_HOST
-    [ "$reg_ctrl" != "$ctrl" ] && ec_write "$REG_CTRL" "$ctrl"
+    [ "$MODE" = EC ] && ctrl=$CTRL_EC || ctrl=$CTRL_HOST
+    [ "${REG[REG_CTRL]}" != "$ctrl" ] && write_reg "$REG_CTRL" "$ctrl"
 
-    if [ "$mode" != EC ]; then
-      [ "$mode" = OFF ] && speed=$SPEED_OFF || speed=$(ramp_reg "$t")
-      if [ "$speed" != "$last_speed" ]; then
-        ec_write "$REG_SPEED" "$speed"
-        last_speed=$speed
+    if [ "$MODE" != EC ]; then
+      [ "$MODE" = OFF ] && SPEED=$SPEED_OFF || update_speed "$TEMP"
+      if [ "$SPEED" != "$last_speed" ]; then
+        write_reg "$REG_SPEED" "$SPEED"
+        last_speed=$SPEED
       fi
     fi
 
-    sleep "$INTERVAL"
+    # in-process sleep; signals interrupt the read immediately
+    read -rt "$INTERVAL" -u "$SLEEPFD" || :
   done
 }
 
