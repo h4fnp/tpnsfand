@@ -32,6 +32,7 @@ TEMP_CTRL_HOST=${TPNSFAND_TEMP_CTRL_HOST:-70}
 
 RPM_LOW=${TPNSFAND_RPM_LOW:-2000}
 RPM_HIGH=${TPNSFAND_RPM_HIGH:-4165}
+RAMP_DEADBAND=${TPNSFAND_RAMP_DEADBAND:-2} # C the temp must move in RAMP before the speed is recomputed
 
 EC_IO=${TPNSFAND_EC_IO:-/sys/kernel/debug/ec/ec0/io}
 HWMON_PATH=${TPNSFAND_HWMON_PATH:-/sys/class/hwmon}
@@ -146,6 +147,7 @@ main() {
 
   MODE=EC   # the EC owns the fan at boot
   last_speed=""
+  ramp_anchor=-274  # temp at the last speed recompute; below absolute zero = no anchor yet
   sensor_ok=1
   while true; do
     update_reg "$REG_CTRL"
@@ -172,7 +174,17 @@ main() {
     [ "${REG[REG_CTRL]}" != "$ctrl" ] && write_reg "$REG_CTRL" "$ctrl"
 
     if [ "$MODE" != EC ]; then
-      [ "$MODE" = OFF ] && SPEED=$SPEED_OFF || update_speed "$TEMP"
+      if [ "$MODE" = OFF ]; then
+        SPEED=$SPEED_OFF
+      else
+        # deadband: hold SPEED while the temp stays within RAMP_DEADBAND of
+        # the anchor; +-1C sensor dither must never modulate the fan
+        d=$((TEMP - ramp_anchor)); [ "$d" -lt 0 ] && d=$((-d))
+        if [ -z "$last_speed" ] || [ "$last_mode" != RAMP ] || [ "$d" -ge "$RAMP_DEADBAND" ]; then
+          update_speed "$TEMP"
+          ramp_anchor=$TEMP
+        fi
+      fi
       if [ "$SPEED" != "$last_speed" ]; then
         write_reg "$REG_SPEED" "$SPEED"
         last_speed=$SPEED
