@@ -118,7 +118,9 @@ state machine with hysteresis:
 
 - **OFF** — below `TEMP_FAN_OFF`: host control, fan commanded off.
 - **RAMP** — between the thresholds: host control, fan speed ramped linearly
-  from `RPM_LOW` (at `TEMP_FAN_ON`) up to `RPM_HIGH` (at `TEMP_CTRL_EC`).
+  from `RPM_LOW` (at `TEMP_FAN_ON`) up to `RPM_HIGH` (at `TEMP_CTRL_EC`). The
+  speed is recomputed only once the temperature has moved `RAMP_DEADBAND` °C away
+  from the last set point, so ±1 °C sensor dither does not modulate the fan.
 - **EC** — at/above `TEMP_CTRL_EC`: control handed back to the EC, which runs
   its own (safe) auto curve. Control is taken back below `TEMP_CTRL_HOST`.
 
@@ -189,6 +191,7 @@ sudo systemctl restart tpnsfand
 | `TPNSFAND_TEMP_CTRL_HOST` | 70 | °C below which control is taken back from the EC |
 | `TPNSFAND_RPM_LOW` | 2000 | target RPM at `TEMP_FAN_ON` (ramp start) |
 | `TPNSFAND_RPM_HIGH` | 4165 | target RPM at `TEMP_CTRL_EC` (ramp end) |
+| `TPNSFAND_RAMP_DEADBAND` | 2 | °C the temperature must move (while ramping) before the fan speed is recomputed |
 | `TPNSFAND_INTERVAL` | 0.5 | poll interval in seconds (also the watchdog) |
 
 Hardware-level values are also overridable (`TPNSFAND_EC_IO`, `TPNSFAND_REG_*`,

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **RAMP deadband** (`TPNSFAND_RAMP_DEADBAND`, default 2 °C): while ramping, the fan
+  speed is recomputed only once the temperature has moved `RAMP_DEADBAND` °C away
+  from the temperature of the last recompute. Both temperature sources report
+  whole degrees and dither ±1 °C at a ~1 s refresh, which previously caused up
+  to one audible speed step per second at a steady temperature; the deadband
+  absorbs that dither while leaving real temperature movement unaffected. The
+  anchor is discarded whenever RAMP is entered or host control was interrupted,
+  so mode changes always recompute immediately. Set `TPNSFAND_RAMP_DEADBAND=1` to
+  restore the old always-recompute behavior.
+
 ## v0.2 — 2026-08-23
 
 No configuration changes: all tunables, defaults, and the service unit are identical to 0.1. To update, just replace the daemon and restart the service.

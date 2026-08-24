@@ -143,4 +143,29 @@ assert_eq "lukewarm-boot write trace" \
   "$(cat "$TESTDIR/writes")"
 assert_in_log "mode EC -> RAMP at 60C"
 
+# --- RAMP deadband: +-1C sensor dither must not modulate the fan ---
+# recomputes only on RAMP entry (tick 1) and when |t - anchor| >= 2 (ticks 4, 6)
+run_main "40 68 69 68 70 69 68"
+assert_eq "dither write trace" \
+"0:147=20
+0:148=255
+1:148=186
+4:148=159
+6:148=186
+7:147=4" \
+  "$(cat "$TESTDIR/writes")"
+
+# --- the deadband anchor must not survive leaving RAMP ---
+# re-entering RAMP from OFF inside the old anchor's deadband (|66-67| < 2)
+# must still recompute, else the fan stays commanded off above TEMP_FAN_ON
+run_main "40 67 40 40 66 66"
+assert_eq "stale-anchor write trace" \
+"0:147=20
+0:148=255
+1:148=202
+2:148=255
+4:148=222
+6:147=4" \
+  "$(cat "$TESTDIR/writes")"
+
 finish
