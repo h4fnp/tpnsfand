@@ -65,14 +65,14 @@ assert_not_in_log() {
 run_main "40 40 68 68 80 72 68 _ 40"
 assert_eq "lifecycle write trace" \
 "0:147=20
-0:148=250
+0:148=255
 2:148=186
 4:147=4
 6:147=20
 6:148=186
 7:147=4
 8:147=20
-8:148=250
+8:148=255
 9:147=4" \
   "$(cat "$TESTDIR/writes")"
 assert_in_log "mode OFF -> RAMP at 68C"
@@ -93,9 +93,9 @@ assert_eq "EC->OFF logged at boot and after outage" 2 \
 run_main "40 40 40 40" '[ "$TICK" = 2 ] && EC[147]=99; :'
 assert_eq "self-heal write trace" \
 "0:147=20
-0:148=250
+0:148=255
 2:147=20
-2:148=250
+2:148=255
 4:147=4" \
   "$(cat "$TESTDIR/writes")"
 
@@ -117,7 +117,7 @@ assert_eq "blind-in-EC outage logged once" 1 \
 run_main "_ _ 40 _"
 assert_eq "flapping write trace" \
 "2:147=20
-2:148=250
+2:148=255
 3:147=4
 4:147=4" \
   "$(cat "$TESTDIR/writes")"
