@@ -1,0 +1,20 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for running the report tool! Please start your own discussion, even if someone else already posted the same model.
+
+        For the title, copy the `# product:` line of your report, for example `ThinkPad L13 Yoga Gen 2 / 20VK0014GE`. The [report instructions in the README](https://github.com/h4fnp/tpnsfand#contribute-a-report) show how to run the read-only report tool.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Paste the full contents of the generated `tpnsfand-report-*.txt` file.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: How the fan behaves on this machine, and anything else worth knowing.

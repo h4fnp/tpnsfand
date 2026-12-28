@@ -271,8 +271,8 @@ sudo ./tools/tpnsfand-report   # requires stress-ng
 
 Then submit the generated file one of two ways:
 
-- open a pull request adding it under `reports/`, or
-- post it in the [compatibility reports discussion](https://github.com/h4fnp/tpnsfand/discussions/1).
+- just paste it into a [new discussion](https://github.com/h4fnp/tpnsfand/discussions/new?category=compatibility-reports), or
+- open a pull request adding it under `reports/`.
 
 <a id="development"></a>
 
