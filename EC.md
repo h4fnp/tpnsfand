@@ -39,7 +39,7 @@ On the `R10` (L390 Yoga) and `R15` (L13 Gen 1) firmware the EC sets bit 7 of `0x
 - **Host speed commands do not hold while bit 7 is set** (`R15`): with the byte at `0x94` and the host rewriting the speed byte twice a second, `0x94` read the EC's `94` in four of six samples taken 10 s apart, and the fan ran at 3963–4866 RPM, between the commanded speed and the EC's.
 - **The EC clears bit 7 without touching bit 4**: `0x94` becomes `0x14`. From then on host commands hold: the speed byte keeps the commanded value and the tacho follows.
 - Unknown: whether the EC sets bit 7 while the host has control, what the speed byte holds after the bit clears if the host does not rewrite it, and whether host writes shorten the state.
-- Consequence: bit 4 alone tells who owns the fan. `tpnsfand` reads the owner from that bit, leaves every other bit to the EC, and re-sends its speed command when the control byte changes under host control.
+- Consequence: bit 4 alone tells who owns the fan. `tpnsfand` reads the owner from that bit and leaves every other bit to the EC.
 
 ## The speed byte under EC control (`0x94`)
 

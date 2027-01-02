@@ -9,9 +9,8 @@
   `0x84` under EC control and `0x94` under host control. 0.2 compared it against
   `0x04` and `0x14` and rewrote control and speed on every tick while bit 7 was
   set, which made the fan hunt between the EC's speed and the daemon's. The
-  daemon now takes `0x84` as EC control and `0x94` as host control, writes the
-  control byte only when the owner is wrong, and re-sends its speed command once
-  when the byte changes under host control. No configuration changes.
+  daemon now takes `0x84` as EC control and `0x94` as host control and writes
+  the control byte only when the owner is wrong. No configuration changes.
 
 ## v0.2 — 2026-08-23
 

@@ -144,14 +144,13 @@ assert_eq "lukewarm-boot write trace" \
 assert_in_log "mode EC -> RAMP at 60C"
 
 # --- EC keeps bit 7 (0x84) across the takeover and drops it later ---
-# 0x94 still counts as host control: no rewrite while it lasts; the drop
-# to 0x14 at tick 3 is a control-byte event, so the speed is sent again
+# 0x94 counts as host control like 0x14: nothing is rewritten, neither
+# while bit 7 lasts nor when it drops at tick 3
 run_main "40 40 40 40 40" \
   '[ "$TICK" -lt 3 ] && EC[147]=$((EC[147] | 128)); [ "$TICK" = 3 ] && EC[147]=$((EC[147] & 127)); :' 132
 assert_eq "bit-7 takeover write trace" \
 "0:147=20
 0:148=255
-3:148=255
 5:147=4" \
   "$(cat "$TESTDIR/writes")"
 
