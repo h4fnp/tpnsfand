@@ -147,6 +147,7 @@ main() {
 
   MODE=EC   # the EC owns the fan at boot
   last_speed=""
+  last_ctrl=""
   sensor_ok=1
   while true; do
     update_reg "$REG_CTRL"
@@ -168,6 +169,9 @@ main() {
     # last_speed is only valid under observed, uninterrupted host control;
     # only the host bit counts, the EC sets other bits on its own (0x84, 0x94)
     [ "$MODE" != EC ] && ((REG[REG_CTRL] & CTRL_HOST_BIT)) || last_speed=""
+    # a control byte that changes under the host voids it too
+    ((last_ctrl & CTRL_HOST_BIT)) && [ "$last_ctrl" != "${REG[REG_CTRL]}" ] && last_speed=""
+    last_ctrl=${REG[REG_CTRL]}
 
     # sync control owner (self-heals suspend/resume)
     [ "$MODE" = EC ] && ctrl=$CTRL_EC || ctrl=$CTRL_HOST
