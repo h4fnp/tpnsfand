@@ -20,10 +20,10 @@ echo 40000 >"$TPNSFAND_HWMON_PATH/hwmon0/temp1_input"
 # ends the run; every other read (ws check, find_temp_inputs, ...) is
 # forwarded to the real builtin.
 # EC writes are recorded as "<tick>:<reg>=<val>", one per line; boot state
-# is EC in control (147=4).
-run_main() {  # <temps: space-separated, _ = sensor read failure> [<hook>]
+# is EC in control (147=4) unless a control byte is given.
+run_main() {  # <temps: space-separated, _ = sensor read failure> [<hook>] [<ctrl>]
   local temps=($1) HOOK=${2:-:}
-  declare -A EC=([147]=4 [148]=0)
+  declare -A EC=([147]=${3:-4} [148]=0)
   TICK=0
   update_reg() { REG[$1]=${EC[$1]}; }
   write_reg()   { EC[$1]=$2; echo "$TICK:$1=$2" >>"$TESTDIR/writes"; }
@@ -142,5 +142,40 @@ assert_eq "lukewarm-boot write trace" \
 2:147=4" \
   "$(cat "$TESTDIR/writes")"
 assert_in_log "mode EC -> RAMP at 60C"
+
+# --- EC keeps bit 7 (0x84) across the takeover and drops it later ---
+# 0x94 still counts as host control: no rewrite while it lasts; the drop
+# to 0x14 at tick 3 is a control-byte event, so the speed is sent again
+run_main "40 40 40 40 40" \
+  '[ "$TICK" -lt 3 ] && EC[147]=$((EC[147] | 128)); [ "$TICK" = 3 ] && EC[147]=$((EC[147] & 127)); :' 132
+assert_eq "bit-7 takeover write trace" \
+"0:147=20
+0:148=255
+3:148=255
+5:147=4" \
+  "$(cat "$TESTDIR/writes")"
+
+# --- 0x84 while the EC is meant to have the fan: nothing to write ---
+run_main "72 72 72" 'EC[147]=$((EC[147] | 128)); :' 132
+assert_eq "bit-7 EC-mode write trace (restore only)" "3:147=4" "$(cat "$TESTDIR/writes")"
+
+# --- hand-back at TEMP_CTRL_EC with bit 7 set: one write, then 0x84 is EC ---
+run_main "40 40 80 80" 'EC[147]=$((EC[147] | 128)); :' 132
+assert_eq "bit-7 hand-back write trace" \
+"0:147=20
+0:148=255
+2:147=4
+4:147=4" \
+  "$(cat "$TESTDIR/writes")"
+
+# --- control byte unreadable for one tick: re-assert control and speed ---
+run_main "40 40 40" '[ "$TICK" = 1 ] && EC[147]=""; :'
+assert_eq "unreadable-ctrl write trace" \
+"0:147=20
+0:148=255
+1:147=20
+1:148=255
+3:147=4" \
+  "$(cat "$TESTDIR/writes")"
 
 finish

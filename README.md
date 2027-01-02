@@ -103,7 +103,7 @@ It uses three EC bytes, writing two of them:
 
 | Register | Role |
 | --- | --- |
-| `0x93` | control byte — `0x04` = EC controls, `0x14` = host (us) controls |
+| `0x93` | control byte — bit 4 (`0x10`) set = host (us) controls: `0x04` = EC, `0x14` = host |
 | `0x94` | fan speed command (inverse scale, roughly `RPM ≈ 491520 / value`) |
 | `0x95` | tacho, read-only (`RPM ≈ 491520 / value`, saturates near 1927 RPM) |
 
@@ -122,9 +122,10 @@ state machine with hysteresis:
 - **EC** — at/above `TEMP_CTRL_EC`: control handed back to the EC, which runs
   its own (safe) auto curve. Control is taken back below `TEMP_CTRL_HOST`.
 
-The control byte is checked every loop and re-asserted only when it changed
-under us (self-heals across suspend/resume), and on exit the daemon returns
-control to the EC.
+Every loop the daemon reads the fan's owner from the host bit of the control
+byte and rewrites the byte only when the owner is not the one it wants
+(self-heals across suspend/resume). Bits the EC sets on its own are left to
+the EC. On exit the daemon returns control to the EC.
 
 Detailed register semantics, measured access costs, and EC quirks are
 collected in [EC.md](EC.md).

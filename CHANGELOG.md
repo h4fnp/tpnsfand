@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The fan's owner is read from bit 4 of the control byte alone.** On the `R10`
+  and `R15` firmware the EC sets bit 7 of `0x93` on its own, so the byte reads
+  `0x84` under EC control and `0x94` under host control. 0.2 compared it against
+  `0x04` and `0x14` and rewrote control and speed on every tick while bit 7 was
+  set, which made the fan hunt between the EC's speed and the daemon's. The
+  daemon now takes `0x84` as EC control and `0x94` as host control, writes the
+  control byte only when the owner is wrong, and re-sends its speed command once
+  when the byte changes under host control. No configuration changes.
+
 ## v0.2 — 2026-08-23
 
 No configuration changes: all tunables, defaults, and the service unit are identical to 0.1. To update, just replace the daemon and restart the service.

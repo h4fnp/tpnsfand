@@ -40,6 +40,7 @@ REG_CTRL=${TPNSFAND_REG_CTRL:-147}
 REG_SPEED=${TPNSFAND_REG_SPEED:-148}
 CTRL_HOST=${TPNSFAND_CTRL_HOST:-20}
 CTRL_EC=${TPNSFAND_CTRL_EC:-4}
+CTRL_HOST_BIT=$((CTRL_HOST & ~CTRL_EC)) # 0x10: set = the host owns the fan
 SPEED_MIN=${TPNSFAND_SPEED_MIN:-80}
 SPEED_MAX=${TPNSFAND_SPEED_MAX:-248}
 SPEED_OFF=${TPNSFAND_SPEED_OFF:-255} # off command: the EC's own parked value
@@ -146,6 +147,7 @@ main() {
 
   MODE=EC   # the EC owns the fan at boot
   last_speed=""
+  host_ctrl=""  # control byte as last seen under host control
   sensor_ok=1
   while true; do
     update_reg "$REG_CTRL"
@@ -164,12 +166,28 @@ main() {
     fi
     [ "$last_mode" != "$MODE" ] && echo "mode $last_mode -> $MODE at ${TEMP:-?}C"
 
-    # last_speed is only valid under observed, uninterrupted host control
-    [ "$MODE" != EC ] && [ "${REG[REG_CTRL]}" = "$CTRL_HOST" ] || last_speed=""
+    # the host bit alone tells the owner: the EC sets further bits on its
+    # own (0x84, 0x94); an unreadable register has no owner
+    ctrl=${REG[REG_CTRL]}
+    owner=""
+    if [ -n "$ctrl" ]; then
+      [ $((ctrl & CTRL_HOST_BIT)) -ne 0 ] && owner=HOST || owner=EC
+    fi
+    [ "$MODE" = EC ] && want=EC || want=HOST
+
+    # last_speed is only valid under observed, uninterrupted host control;
+    # a control byte that changed while the host kept the fan voids it too
+    [ "$want" = HOST ] && [ "$owner" = HOST ] && [ "${host_ctrl:-$ctrl}" = "$ctrl" ] || last_speed=""
+    [ "$owner" = HOST ] && host_ctrl=$ctrl || host_ctrl=""
 
     # sync control owner (self-heals suspend/resume)
-    [ "$MODE" = EC ] && ctrl=$CTRL_EC || ctrl=$CTRL_HOST
-    [ "${REG[REG_CTRL]}" != "$ctrl" ] && write_reg "$REG_CTRL" "$ctrl"
+    if [ "$owner" != "$want" ]; then
+      if [ "$want" = EC ]; then
+        write_reg "$REG_CTRL" "$CTRL_EC"
+      else
+        write_reg "$REG_CTRL" "$CTRL_HOST"
+      fi
+    fi
 
     if [ "$MODE" != EC ]; then
       [ "$MODE" = OFF ] && SPEED=$SPEED_OFF || update_speed "$TEMP"
